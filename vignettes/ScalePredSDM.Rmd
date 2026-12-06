@@ -1,162 +1,360 @@
 ---
-title: "ScalePredSDM: Estimating scale of effect"
+title: "Choosing the scale of your predictors"
 author: "Ole J. R. Sørensen"
 date: "`r Sys.Date()`"
-output: rmarkdown::html_vignette
+output:
+  rmarkdown::html_vignette:
+    toc: true
+    toc_depth: 2
+    fig_width: 7
+    fig_height: 4
 vignette: >
-  %\VignetteIndexEntry{ScalePredSDM: Estimating scale of effect}
+  %\VignetteIndexEntry{Choosing the scale of your predictors}
   %\VignetteEngine{knitr::rmarkdown}
   %\VignetteEncoding{UTF-8}
 ---
 
-```{r setup, include=FALSE}
+```{r setup, include = FALSE}
 knitr::opts_chunk$set(
-  echo = TRUE,
-  message = FALSE,
-  warning = FALSE
+  echo = TRUE, message = FALSE, warning = FALSE,
+  fig.align = "center", collapse = TRUE, comment = "#>"
 )
 ```
 
+## The problem
 
-```{r}
+A raster has whatever resolution the survey gave it. A species responds to
+whatever neighbourhood it responds to. These are rarely the same thing.
+
+A fish may care about the rugosity of the square metre it is sitting on, or
+about how much reef there is within fifty metres of it. Both are built from the
+same bathymetry, but they are different predictors, and the model has no way to
+tell you which one you handed it. **The neighbourhood is a modelling choice**,
+and this package exists to make it an explicit, testable one.
+
+## Two ways to choose
+
+|  | function | what you get |
+|---|---|---|
+| A scale for **each** predictor | `estimate_SoE_correlations()` | one radius per layer, chosen by its association with the response |
+| A scale for the **whole stack** | `select_shared_scale()` | one radius for every layer, chosen by correlation or by cross-validated AUC |
+| Build either one | `build_SoE_stack_fast()` | the smoothed `SpatRaster` |
+
+A scale per predictor sounds strictly better — more flexibility, more fit. It is
+also one extra parameter per predictor, estimated from the same points that fit
+the model. At survey sample sizes those estimates wander. One shared radius is
+cheaper to choose and often harder to beat. Which wins on *your* data is an
+empirical question, so this vignette runs both.
+
+```{r libs}
 library(ScalePredSDM)
 library(terra)
 library(sf)
 library(ggplot2)
 ```
 
+## A worked example
 
-#Create virtual predictors - Depth and some rare habitat for this example
-```{r}
-# patchy continuous predictor (e.g. depth), no monotonic gradient
-r1 <- rast(
-  nrows = 50, ncols = 50,
-  xmin = 0, xmax = 1000,
-  ymin = 0, ymax = 1000,
-  crs  = "EPSG:32636"
-)
+Two predictors on a 20 m grid: a smooth continuous surface standing in for
+depth, and a rare, patchy habitat.
 
-set.seed(10)
+```{r sim-rasters}
+set.seed(2026)
 
-# base random field
-values(r1) <- rnorm(ncell(r1))
+tmpl <- rast(nrows = 50, ncols = 50, xmin = 0, xmax = 1000,
+             ymin = 0, ymax = 1000, crs = "EPSG:32636")
 
-# multi-scale smoothing to induce patchiness
-r1_s1 <- terra::focal(r1, w = matrix(1, 5, 5),  fun = "mean", na.rm = TRUE)
-r1_s2 <- terra::focal(r1, w = matrix(1, 11, 11), fun = "mean", na.rm = TRUE)
+# continuous predictor: a patchy field with structure at two scales
+depth <- tmpl
+values(depth) <- rnorm(ncell(depth))
+depth <- 0.6 * focal(depth, w = matrix(1, 5, 5),   fun = "mean", na.rm = TRUE) +
+         0.4 * focal(depth, w = matrix(1, 11, 11), fun = "mean", na.rm = TRUE)
+depth <- terra::scale(depth)
+names(depth) <- "depth"
 
-# combine scales
-r1 <- 0.6 * r1_s1 + 0.4 * r1_s2
+# binary predictor: the rarest 10% of a smoothed random field
+hab <- tmpl
+values(hab) <- runif(ncell(hab))
+hab <- focal(hab, w = matrix(1, 9, 9), fun = "mean", na.rm = TRUE)
+hab <- as.numeric(hab >= global(hab, quantile, probs = 0.90, na.rm = TRUE)[[1]])
+names(hab) <- "habitat"
 
-# rescale for readability
-r1 <- terra::scale(r1)
-names(r1) <- "depth"
-
-# rare, patchy binary habitat
-r2 <- rast(
-  nrows = 50, ncols = 50,
-  xmin = 0, xmax = 1000,
-  ymin = 0, ymax = 1000,
-  crs  = "EPSG:32636"
-)
-
-#set.seed(42)
-values(r2) <- runif(ncell(r2))
-
-# smooth to create spatial patches
-w <- matrix(1, nrow = 9, ncol = 9)
-r2_smooth <- terra::focal(r2, w = w, fun = "mean", na.rm = TRUE)
-
-# threshold to make habitat rare (~15%)
-thr <- quantile(values(r2_smooth), probs = 0.90, na.rm = TRUE)
-r2 <- as.numeric(r2_smooth >= thr)
-
-names(r2) <- "habitat_binary"
-```
-#Generate some random survey points
-
-```{r}
-#set.seed(24)
-
-n_points <- 50
-pts <- data.frame(
-  x = runif(n_points, 0, 1000),
-  y = runif(n_points, 0, 1000)
-)
-
-pts_sf <- st_as_sf(pts, coords = c("x", "y"), crs = 32636)
-
+predictors <- c(depth, hab)
+fun_by_pred <- c(depth = "mean", habitat = "sum")   # mean for continuous, sum for counts
 ```
 
-#Simmulate abundance that is somewhat correlated with the rare habitat
-```{r}
-#Simulate abundance that increases near rare habitat patches
-# (i.e. a spatial neighbourhood effect, not point-only)
+Now 300 survey points, and a species that responds to **how close it is to
+habitat**, not to whether it happens to sit on a habitat cell. That distinction
+is the whole point: a point-scale extraction of `habitat` cannot see it.
 
-# distance to nearest habitat cell
-dist_to_habitat <- terra::distance(r2 == 1)
-
-# extract distance at survey points
-d <- terra::extract(dist_to_habitat, terra::vect(pts_sf))[, 2]
-
-#set.seed(5)
-# Abundance was simulated as a distance-decay function from rare habitat patches, with effect size chosen to ensure a clear neighbourhood-scale signal.
-
-mu <- 5 + 12 * exp(-d / 100)
-
-pts_sf$abundance <- round(
-  mu + rnorm(length(mu), mean = 0, sd = 0.5)
+```{r sim-points}
+n <- 300
+pts <- st_as_sf(
+  data.frame(x = runif(n, 0, 1000), y = runif(n, 0, 1000)),
+  coords = c("x", "y"), crs = 32636
 )
 
-pts_sf$abundance[pts_sf$abundance < 0] <- 0
+# distance from each point to the nearest habitat cell
+hab_na <- hab; hab_na[hab_na == 0] <- NA
+dist_to_hab <- terra::distance(hab_na)
+d <- terra::extract(dist_to_hab, vect(pts), ID = FALSE)[, 1]
+
+pts$abundance <- pmax(0, round(5 + 12 * exp(-d / 100) + rnorm(n, 0, 1)))
+pts$pa        <- rbinom(n, 1, plogis(1 - d / 60))
+
+c(points = n, prevalence = round(mean(pts$pa), 2))
 ```
 
+### Look at it first
 
-#Assemble the predictor stack
-```{r}
-predictors <- c(r1, r2)
-names(predictors) <- c("depth", "habitat_binary")
+```{r plot-data, fig.height = 3.6}
+rdf <- function(r) as.data.frame(r, xy = TRUE, na.rm = TRUE)
 
+ggplot() +
+  geom_raster(data = rdf(hab), aes(x, y, fill = factor(habitat))) +
+  geom_sf(data = pts, aes(colour = factor(pa)), size = 1.4) +
+  scale_fill_manual(values = c("0" = "grey92", "1" = "#7FB3C8"), name = "habitat") +
+  scale_colour_manual(values = c("0" = "grey40", "1" = "#C1442E"),
+                      name = "presence") +
+  labs(title = "Presences cluster near habitat, not only on it") +
+  coord_sf(expand = FALSE, datum = st_crs(pts)) +   # keep the axes in metres
+  theme_minimal(base_size = 10) +
+  theme(axis.title = element_blank())
 ```
 
-#Estimate the scale of effect for each predictor
-```{r}
-res <- estimate_SoE_correlations(
+## Step 1 — a scale for each predictor
+
+`estimate_SoE_correlations()` extracts each predictor inside circular buffers of
+each candidate radius and correlates it with the response. `"point"` is the
+native cell value, with no neighbourhood at all.
+
+```{r soe}
+soe <- estimate_SoE_correlations(
   predictors   = predictors,
-  points_sf    = pts_sf,
+  points_sf    = pts,
   response_col = "abundance",
-  scales_m     = c(50, 100, 150, 200),
-  fun_by_pred  = c(
-    depth = "mean",
-    habitat_binary = "sum"
-  ),
-  return_plot = TRUE
+  scales_m     = c(50, 100, 150, 200, 300),
+  fun_by_pred  = fun_by_pred,
+  return_plot  = TRUE,
+  quiet        = TRUE
 )
 
-res$plot
-
+soe$best_scales[, c("predictor", "scale", "correlation")]
 ```
 
-#Assemble a Scale of Effect predictor stack
-```{r}
-SoE_table <- res$best_scales[, c("predictor", "scale")]
+```{r soe-plot, fig.height = 3.6}
+soe$plot
+```
+
+The star marks the strongest association for each predictor. `habitat` should
+peak at a neighbourhood radius rather than at `"point"` — the simulated species
+responds to habitat *nearby*, so counting habitat cells within a radius sees
+something that reading the cell underfoot cannot.
+
+Note what happens to `depth`, which was simulated with no effect whatsoever: the
+selector still hands it a radius, because something has to be the maximum. These
+functions return the *best* scale, not a *real* one. Read the height of each
+curve, not only where it peaks.
+
+## Step 2 — build the stack
+
+```{r build-soe}
+SoE_table <- soe$best_scales[, c("predictor", "scale")]
 names(SoE_table)[2] <- "scale_m"
 
-soe_stack <- build_SoE_stack_fast(
+stack_soe <- build_SoE_stack_fast(
   predictors  = predictors,
   SoE_table   = SoE_table,
-  fun_by_pred = c(
-    depth = "mean",
-    habitat_binary = "sum"
-  ),
-  quiet = TRUE
+  fun_by_pred = fun_by_pred,
+  quiet       = TRUE
 )
-
-
-combined_stack <- c(predictors, soe_stack)
-
-plot(combined_stack)
+stack_soe
 ```
 
+```{r plot-build, fig.height = 3.2}
+rel <- function(v) (v - min(v)) / diff(range(v))   # each panel on its own range
 
+both <- rbind(
+  transform(rdf(hab),               layer = "native 20 m cell", v = rel(habitat)),
+  transform(rdf(stack_soe$habitat), layer = "summed over its scale of effect",
+            v = rel(habitat))
+)
+both$layer <- factor(both$layer, levels = c("native 20 m cell",
+                                            "summed over its scale of effect"))
 
+ggplot(both, aes(x, y, fill = v)) +
+  geom_raster() +
+  facet_wrap(~ layer) +
+  scale_fill_viridis_c(name = "relative\nvalue", option = "mako",
+                       direction = -1) +
+  coord_equal(expand = FALSE) +
+  theme_minimal(base_size = 10) +
+  theme(axis.title = element_blank(), axis.text = element_blank())
+```
+
+A binary presence/absence layer has become a *density* of habitat in the
+neighbourhood: a continuous gradient the model can actually use.
+
+## Windows are circular {#circular}
+
+Scales are chosen over circular buffers, so since version 0.2.0 they are
+realised over circular focal windows. This matters more than it sounds:
+
+```{r window-shape, fig.height = 3}
+res_m <- res(depth)[1]
+k     <- floor(100 / res_m)
+off   <- (-k:k) * res_m
+dmat  <- sqrt(outer(off^2, off^2, "+"))
+
+circle <- data.frame(dx = rep(off, times = length(off)),
+                     dy = rep(off, each  = length(off)),
+                     inside = as.vector(dmat) <= 100,
+                     kept = "circle (r = 100 m)")
+square <- transform(circle, inside = TRUE, kept = "square (side = 200 m)")
+ill    <- rbind(circle, square)
+
+ggplot(ill, aes(dx, dy, fill = inside)) +
+  geom_tile(colour = "white", linewidth = 0.3) +
+  facet_wrap(~ kept) +
+  scale_fill_manual(values = c("TRUE" = "#2F6F8F", "FALSE" = "grey93"),
+                    guide = "none") +
+  coord_equal() +
+  labs(x = "metres east", y = "metres north") +
+  theme_minimal(base_size = 10)
+
+c(cells = round(sum(circle$inside) / nrow(circle), 3),
+  exact = round(pi / 4, 3))
+```
+
+As areas, the circle is π/4 of the square, so the square takes in about 4/π —
+some 27% — more ground, reaching `r round(100 * sqrt(2))` m into the corners
+instead of 100 m. On this deliberately coarse 20 m grid the discrete cell counts
+exaggerate the gap further, which is the second reason to prefer the disc: it is
+the geometry the scale was chosen on. Before 0.2.0 the builder used the square,
+so stacks were smoothed harder than their nominal scale implied. Pass `window = "square"` if you need the old behaviour,
+and see `NEWS.md` before reusing a stack built with 0.1.0.
+
+## Step 3 — one scale for the whole stack
+
+`select_shared_scale()` holds **every** predictor at the same radius and scores
+the stack as a whole. With `criterion = "correlation"` it averages the absolute
+correlations, so it is directly comparable to step 1:
+
+```{r shared-cor}
+shared_cor <- select_shared_scale(
+  predictors   = predictors,
+  points_sf    = pts,
+  response_col = "abundance",
+  scales_m     = c(50, 100, 150, 200, 300),
+  fun_by_pred  = fun_by_pred,
+  criterion    = "correlation",
+  quiet        = TRUE
+)
+
+shared_cor
+```
+
+```{r shared-plot, fig.height = 3.2}
+sc <- shared_cor$scores
+sc$ord <- factor(sc$scale, levels = sc$scale)
+
+ggplot(sc, aes(ord, score, group = 1)) +
+  geom_line(colour = "grey60") +
+  geom_point(aes(colour = scale == shared_cor$best_scale), size = 3) +
+  scale_colour_manual(values = c("TRUE" = "#C1442E", "FALSE" = "grey40"),
+                      guide = "none") +
+  labs(x = "radius applied to every predictor", y = "mean |correlation|") +
+  theme_minimal(base_size = 10)
+```
+
+Building that stack takes one line, because a single number is accepted in place
+of a table:
+
+```{r build-shared}
+stack_shared <- build_SoE_stack_fast(
+  predictors  = predictors,
+  SoE_table   = shared_cor$best_scale,   # one number, applied to every layer
+  fun_by_pred = fun_by_pred,
+  quiet       = TRUE
+)
+```
+
+## Step 4 — score scales the way the model will be scored
+
+Correlation is a univariate summary. If the model is a presence/background SDM,
+you can instead score each radius by the thing you actually care about:
+cross-validated AUC of an L1-penalised logistic regression fitted on the stack
+at that radius.
+
+**Use spatial folds.** Smoothing makes neighbouring cells alike, so a randomly
+held-out point tends to sit beside a training point that is now nearly a copy of
+it — random folds reward wide radii for a reason that has nothing to do with
+ecology. Here we block the survey into quadrants; in real work,
+`blockCV::cv_spatial()` will give you something better.
+
+```{r folds, fig.height = 3.2}
+xy <- st_coordinates(pts)
+pts$fold <- as.integer(interaction(xy[, 1] > 500, xy[, 2] > 500))
+
+ggplot(pts) +
+  geom_sf(aes(colour = factor(fold)), size = 1.4) +
+  scale_colour_brewer(palette = "Dark2", name = "fold") +
+  labs(title = "Four spatial folds: a held-out point has no training neighbour") +
+  coord_sf(datum = st_crs(pts)) +
+  theme_minimal(base_size = 10) +
+  theme(axis.title = element_blank())
+```
+
+```{r shared-auc}
+shared_auc <- select_shared_scale(
+  predictors   = predictors,
+  points_sf    = pts,
+  response_col = "pa",            # binary: 1 = presence, 0 = background
+  scales_m     = c(50, 100, 150, 200, 300),
+  fun_by_pred  = fun_by_pred,
+  criterion    = "cv_auc",
+  folds        = pts$fold,        # <- pass your own folds
+  quiet        = TRUE
+)
+
+shared_auc$scores
+```
+
+Omit `folds` and you get random folds plus a message telling you so. That is
+fine for a quick look and misleading for a decision.
+
+## Which should you use?
+
+Compare them on the same points and the same folds, and let the answer be data:
+
+```{r compare}
+SoE_table                 # a radius per predictor, by correlation
+shared_auc$best_scale     # one radius for the stack, by cross-validated AUC
+```
+
+If the per-predictor radii all land near the shared one, the extra parameters
+bought you nothing and the simpler stack is the honest choice. If they
+genuinely differ, you have evidence that your predictors act at different
+distances — which is worth reporting, not just using.
+
+The two criteria need not agree, and in this example they do not. Correlation
+scores each predictor against the response on its own; cross-validated AUC
+scores the stack as a model, noise predictors included. When they disagree,
+trust the one that matches how you will use the layers.
+
+Two habits worth keeping:
+
+1. Select the scale **inside** the cross-validation, not before it. A radius
+   chosen on all the data and then scored on held-out folds reports a number no
+   future dataset will reproduce.
+2. Report the radii you chose, not just that you chose some. They are a result.
+
+## Where this came from
+
+The package was written for a benchmark of these two strategies in fine-scale
+reef-fish SDMs, including how they behave when occurrence coordinates carry
+positional error. For the reference, run:
+
+```{r cite, eval = FALSE}
+citation("ScalePredSDM")
+```
