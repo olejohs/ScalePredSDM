@@ -4,3 +4,5 @@
 ^Meta$
 ^\.github$
 ^LICENSE\.md$
+^CITATION\.cff$
+^cran-comments\.md$

@@ -1,0 +1,26 @@
+cff-version: 1.2.0
+message: If you use this software, please cite it as below.
+type: software
+title: "ScalePredSDM: Scale-of-Effect Predictor Generation for Species Distribution Models"
+version: 0.2.0
+abstract: >-
+  Tools to generate, evaluate and assemble scale-of-effect environmental
+  predictors for fine-scale species distribution models. Scales can be chosen
+  per predictor or as a single shared scale for the whole predictor stack, and
+  are realised over circular focal windows that match the buffers they were
+  chosen on.
+authors:
+  - family-names: "Sørensen"
+    given-names: "Ole Johannes Ringnander"
+    email: "ole.johs.sorensen@gmail.com"
+  - family-names: "Arlé"
+    given-names: "Eduardo"
+license: MIT
+repository-code: "https://github.com/olejohs/ScalePredSDM"
+url: "https://github.com/olejohs/ScalePredSDM"
+keywords:
+  - species distribution models
+  - scale of effect
+  - focal statistics
+  - multiscale
+  - spatial ecology

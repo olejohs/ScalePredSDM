@@ -8,15 +8,28 @@
 #' Spatial aggregation is applied using `terra::focal()` for numeric scales.
 #' If `scale_m == "point"`, the original predictor raster is returned unchanged.
 #'
+#' By default the focal window is a **disc**, matching the circular buffers that
+#' [estimate_SoE_correlations()] and [select_shared_scale()] use to choose a
+#' scale, so a scale is realised on the raster over the geometry it was chosen
+#' on. `window = "square"` restores the square window used before version 0.2.0;
+#' a square of side 2r covers 4/pi (about 27%) more area than a disc of radius r
+#' and reaches r * sqrt(2) into the corners, so it does not correspond to any
+#' scale a selector reports.
+#'
 #' Aggregation functions must be supplied explicitly via `fun_by_pred`,
 #' a named character vector mapping each predictor to an aggregation rule
 #' (e.g. `"mean"` for continuous variables, `"sum"` for compositional or binary variables).
 #'
 #' @param predictors SpatRaster. Original predictor layers. Must be named.
-#' @param SoE_table data.frame or tibble with columns:
-#'   - `predictor`: name of the predictor (must match layer names in `predictors`)
-#'   - `scale_m`: numeric scale (map units, typically metres) or `"point"`
-#' @param scale_type Character. Interpretation of `scale_m`: `"diameter"` or `"radius"`.
+#' @param SoE_table One of:
+#'   - a data.frame or tibble with columns `predictor` (matching layer names in
+#'     `predictors`) and `scale_m` (a numeric scale in map units, or `"point"`);
+#'   - a single number or `"point"`, applied to every predictor. This is the
+#'     one-radius-for-the-whole-stack case, and is what [select_shared_scale()]
+#'     returns a scale for.
+#' @param scale_type Character. Interpretation of `scale_m`: `"radius"` (the
+#'   default, and the convention the selectors use) or `"diameter"`.
+#' @param window Character. `"circle"` (default) or `"square"`.
 #' @param fun_by_pred Named character vector mapping predictors to aggregation
 #'   functions (`"mean"` or `"sum"`). Must include all predictors.
 #' @param na.rm Logical. Passed to `terra::focal()`.
@@ -30,7 +43,8 @@
 build_SoE_stack_fast <- function(
     predictors,
     SoE_table,
-    scale_type = c("diameter", "radius"),
+    scale_type = c("radius", "diameter"),
+    window = c("circle", "square"),
     fun_by_pred,
     na.rm = TRUE,
     expand = FALSE,
@@ -49,8 +63,17 @@ build_SoE_stack_fast <- function(
     stop("predictors must have named layers.")
   }
 
+  # A single scale means "one radius for the whole stack".
   if (!is.data.frame(SoE_table)) {
-    stop("SoE_table must be a data.frame or tibble.")
+    if (length(SoE_table) != 1L) {
+      stop("SoE_table must be a data.frame, or a single scale to apply to ",
+           "every predictor.")
+    }
+    SoE_table <- data.frame(
+      predictor = pred_names,
+      scale_m   = rep(SoE_table, length(pred_names)),
+      stringsAsFactors = FALSE
+    )
   }
 
   if (!all(c("predictor", "scale_m") %in% names(SoE_table))) {
@@ -58,6 +81,7 @@ build_SoE_stack_fast <- function(
   }
 
   scale_type <- match.arg(scale_type)
+  window     <- match.arg(window)
 
   SoE_table <- as.data.frame(SoE_table)
   SoE_table$predictor <- as.character(SoE_table$predictor)
@@ -127,21 +151,37 @@ build_SoE_stack_fast <- function(
       )
     }
 
-    w <- scale_to_odd_window(r, sc_num, scale_type = scale_type)
     fun_name <- fun_by_pred[[pred]]
 
-    if (!quiet) {
-      message(
-        "Predictor: ", pred,
-        " | scale: ", sc_num,
-        " | window: ", w, "x", w,
-        " | fun: ", fun_name
-      )
+    if (window == "circle") {
+      radius_m <- if (scale_type == "radius") sc_num else sc_num / 2
+      wm <- circular_weights(r, radius_m)
+      n_cells <- sum(!is.na(wm))
+      if (!quiet) {
+        message(
+          "Predictor: ", pred,
+          " | scale: ", sc_num,
+          " | disc: radius ", radius_m, " m (", nrow(wm), "x", nrow(wm),
+          " window, ", n_cells, " cells)",
+          " | fun: ", fun_name
+        )
+      }
+    } else {
+      w  <- scale_to_odd_window(r, sc_num, scale_type = scale_type)
+      wm <- matrix(1, nrow = w, ncol = w)
+      if (!quiet) {
+        message(
+          "Predictor: ", pred,
+          " | scale: ", sc_num,
+          " | square window: ", w, "x", w,
+          " | fun: ", fun_name
+        )
+      }
     }
 
     r_f <- terra::focal(
       r,
-      w      = matrix(1, nrow = w, ncol = w),
+      w      = wm,
       fun    = fun_name,
       na.rm  = na.rm,
       expand = expand

@@ -7,7 +7,8 @@
 build_SoE_stack_fast(
   predictors,
   SoE_table,
-  scale_type = c("diameter", "radius"),
+  scale_type = c("radius", "diameter"),
+  window = c("circle", "square"),
   fun_by_pred,
   na.rm = TRUE,
   expand = FALSE,
@@ -19,13 +20,19 @@ build_SoE_stack_fast(
 \arguments{
 \item{predictors}{SpatRaster. Original predictor layers. Must be named.}
 
-\item{SoE_table}{data.frame or tibble with columns:
+\item{SoE_table}{One of:
 \itemize{
-\item \code{predictor}: name of the predictor (must match layer names in \code{predictors})
-\item \code{scale_m}: numeric scale (map units, typically metres) or \code{"point"}
+\item a data.frame or tibble with columns \code{predictor} (matching layer names in
+\code{predictors}) and \code{scale_m} (a numeric scale in map units, or \code{"point"});
+\item a single number or \code{"point"}, applied to every predictor. This is the
+one-radius-for-the-whole-stack case, and is what \code{\link[=select_shared_scale]{select_shared_scale()}}
+returns a scale for.
 }}
 
-\item{scale_type}{Character. Interpretation of \code{scale_m}: \code{"diameter"} or \code{"radius"}.}
+\item{scale_type}{Character. Interpretation of \code{scale_m}: \code{"radius"} (the
+default, and the convention the selectors use) or \code{"diameter"}.}
+
+\item{window}{Character. \code{"circle"} (default) or \code{"square"}.}
 
 \item{fun_by_pred}{Named character vector mapping predictors to aggregation
 functions (\code{"mean"} or \code{"sum"}). Must include all predictors.}
@@ -51,6 +58,14 @@ predictor is represented at its selected spatial scale.
 \details{
 Spatial aggregation is applied using \code{terra::focal()} for numeric scales.
 If \code{scale_m == "point"}, the original predictor raster is returned unchanged.
+
+By default the focal window is a \strong{disc}, matching the circular buffers that
+\code{\link[=estimate_SoE_correlations]{estimate_SoE_correlations()}} and \code{\link[=select_shared_scale]{select_shared_scale()}} use to choose a
+scale, so a scale is realised on the raster over the geometry it was chosen
+on. \code{window = "square"} restores the square window used before version 0.2.0;
+a square of side 2r covers 4/pi (about 27\%) more area than a disc of radius r
+and reaches r * sqrt(2) into the corners, so it does not correspond to any
+scale a selector reports.
 
 Aggregation functions must be supplied explicitly via \code{fun_by_pred},
 a named character vector mapping each predictor to an aggregation rule

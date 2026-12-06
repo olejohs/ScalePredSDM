@@ -6,10 +6,15 @@
 \alias{ScalePredSDM-package}
 \title{ScalePredSDM: Scale-of-Effect Predictor Generation for Species Distribution Models}
 \description{
-Tools to generate, evaluate and assemble scale-of-effect environmental predictors for fine-scale species distribution models, with an emphasis on high-resolution marine and terrestrial data.
+Tools to generate, evaluate and assemble scale-of-effect environmental predictors for fine-scale species distribution models, with an emphasis on high-resolution marine and terrestrial data. Scales can be chosen per predictor, or as a single shared scale for the whole predictor stack, and are realised over circular focal windows that match the buffers they were chosen on.
 }
 \author{
 \strong{Maintainer}: Ole Sørensen \email{ole.johs.sorensen@gmail.com}
+
+Authors:
+\itemize{
+  \item Eduardo Arlé
+}
 
 }
 \keyword{internal}

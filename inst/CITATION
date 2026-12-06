@@ -1,0 +1,10 @@
+citHeader("To cite ScalePredSDM in publications, use:")
+
+bibentry(
+  bibtype  = "Manual",
+  title    = "{ScalePredSDM}: Scale-of-Effect Predictor Generation for Species Distribution Models",
+  author   = c(person("Ole", "S\u00f8rensen"), person("Eduardo", "Arl\u00e9")),
+  year     = "2026",
+  note     = "R package version 0.2.0",
+  url      = "https://github.com/olejohs/ScalePredSDM"
+)
