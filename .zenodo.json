@@ -1,0 +1,37 @@
+{
+  "title": "ScalePredSDM: Scale-of-Effect Predictor Generation for Species Distribution Models",
+  "description": "<p>An R package to generate, evaluate and assemble scale-of-effect environmental predictors for fine-scale species distribution models.</p><p>Predictors can be assigned a scale per layer with <code>estimate_SoE_correlations()</code>, or a single shared scale for the whole stack with <code>select_shared_scale()</code>, scored either by correlation with the response or by cross-validated AUC of an L1-penalised logistic model with user-supplied (e.g. spatially blocked) folds. <code>build_SoE_stack_fast()</code> realises either choice over circular focal windows that match the buffers the scale was chosen on.</p><p>Version 0.2.0 makes circular windows the default and changes the default interpretation of a scale from diameter to radius; see NEWS.md before reusing stacks built with 0.1.0.</p><p>The package accompanies a benchmark of these two selection strategies in fine-scale reef-fish species distribution models under simulated positional error.</p>",
+  "creators": [
+    {
+      "name": "Sørensen, Ole Johannes Ringnander",
+      "affiliation": "Leon H. Charney School of Marine Sciences, University of Haifa, Israel"
+    },
+    {
+      "name": "Arlé, Eduardo",
+      "affiliation": "School of Zoology, George S. Wise Faculty of Life Sciences, Tel Aviv University, Israel",
+      "orcid": "0000-0003-4776-6161"
+    }
+  ],
+  "license": "MIT",
+  "upload_type": "software",
+  "access_right": "open",
+  "version": "0.2.0",
+  "language": "eng",
+  "keywords": [
+    "species distribution models",
+    "scale of effect",
+    "focal statistics",
+    "multiscale",
+    "spatial ecology",
+    "seascape ecology",
+    "R package",
+    "positional error"
+  ],
+  "related_identifiers": [
+    {
+      "identifier": "https://github.com/olejohs/ScalePredSDM",
+      "relation": "isSupplementTo",
+      "scheme": "url"
+    }
+  ]
+}
