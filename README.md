@@ -90,8 +90,9 @@ citation("ScalePredSDM")
 ```
 
 The package is the software behind a benchmark of these two selection
-strategies under positional error in fine-scale reef-fish SDMs; see
-`CITATION.cff` and the repository for the current reference.
+strategies under positional error in fine-scale reef-fish SDMs. The data and
+code for that benchmark, including a script that reproduces its results, are
+archived at <https://doi.org/10.5281/zenodo.24972328>.
 
 ## License
 

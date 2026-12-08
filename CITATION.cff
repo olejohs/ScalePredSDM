@@ -24,3 +24,13 @@ keywords:
   - focal statistics
   - multiscale
   - spatial ecology
+references:
+  - type: data
+    title: "Data and code for: Spatial scaling of predictors improves fine-scale species distribution models; the radius matters more than which predictor it is applied to"
+    doi: "10.5281/zenodo.24972328"
+    year: 2026
+    authors:
+      - family-names: "Sørensen"
+        given-names: "Ole Johannes Ringnander"
+      - family-names: "Arlé"
+        given-names: "Eduardo"
