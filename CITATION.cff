@@ -3,6 +3,7 @@ message: If you use this software, please cite it as below.
 type: software
 title: "ScalePredSDM: Scale-of-Effect Predictor Generation for Species Distribution Models"
 version: 0.2.0
+doi: "10.5281/zenodo.24973251"
 abstract: >-
   Tools to generate, evaluate and assemble scale-of-effect environmental
   predictors for fine-scale species distribution models. Scales can be chosen
